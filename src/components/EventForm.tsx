@@ -31,6 +31,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import type { AppEvent } from "@/hooks/useGoogle"
 import { buildEventBody, formValuesFromEvent, REMINDER_OPTIONS, type Reminder, ymd } from "@/lib/event"
+import { track } from "@/lib/analytics"
 import { calName, createEvent, type GCalendar, moveEvent, patchEvent } from "@/lib/google"
 import { relativeFromToday } from "@/lib/format"
 import { HDate, formatHebrew, formatHebrewNative, sameDay } from "@/lib/hebrew"
@@ -145,6 +146,7 @@ export function EventForm({ calendars, onCreated, onError, editing, onSaved, onC
   const copyRule = async () => {
     if (!rrule) return
     await navigator.clipboard.writeText(rrule)
+    track("copy-rule")
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -174,11 +176,25 @@ export function EventForm({ calendars, onCreated, onError, editing, onSaved, onC
         extraRecurrence: initial?.extraRecurrence,
       }
       const body = buildEventBody(draft, { patch: Boolean(editing) })
+      // How the event was set up; nothing the user typed.
+      const usage = {
+        freq: spec.freq,
+        interval: spec.interval,
+        end: spec.end.type,
+        skip: issue ? spec.skip : undefined,
+        allDay,
+        reminder,
+        grid: mode,
+        afterSunset: mode === "gregorian" ? afterSunset : undefined,
+        primaryCalendar: Boolean(calendar.primary),
+        description: Boolean(description.trim()),
+      }
 
       if (editing) {
         // Changing the calendar is a move, then the regular update.
         if (calendar.id !== editing.calendarId) await moveEvent(editing.calendarId, editing.id, calendar.id)
         const updated = await patchEvent(calendar.id, editing.id, body)
+        track("edit-event", { ...usage, moved: calendar.id !== editing.calendarId })
         toast.success(t.form.saved(updated.summary ?? ""), { description: t.describe(spec) })
         onSaved?.({ ...updated, calendarId: calendar.id }, editing)
         return
@@ -186,6 +202,7 @@ export function EventForm({ calendars, onCreated, onError, editing, onSaved, onC
 
       const created = await createEvent(calendar.id, body)
       const kept = created.recurrence?.some((r) => /RSCALE=HEBREW/i.test(r))
+      track("create-event", { ...usage, ruleKept: Boolean(kept) })
       if (!kept) {
         toast.warning(t.form.droppedRule, {
           description: t.form.savedRecurrence(created.recurrence?.join(" ") ?? ""),
@@ -194,13 +211,20 @@ export function EventForm({ calendars, onCreated, onError, editing, onSaved, onC
       } else {
         toast.success(t.form.created(created.summary ?? "", calName(calendar)), {
           description: t.describe(spec),
-          action: { label: t.form.open, onClick: () => window.open(created.htmlLink, "_blank", "noopener") },
+          action: {
+            label: t.form.open,
+            onClick: () => {
+              track("open-in-google")
+              window.open(created.htmlLink, "_blank", "noopener")
+            },
+          },
           duration: 8000,
         })
       }
       onCreated({ ...created, calendarId: calendar.id })
       reset()
     } catch (e) {
+      track(editing ? "edit-event-failed" : "create-event-failed")
       onError(e, editing ? t.form.saveFailed : t.form.createFailed)
     } finally {
       setSubmitting(false)
@@ -464,7 +488,10 @@ export function EventForm({ calendars, onCreated, onError, editing, onSaved, onC
                 </p>
               )}
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setShowRule((v) => !v)}>
+            <Button variant="ghost" size="sm" onClick={() => {
+                if (!showRule) track("show-rule")
+                setShowRule((v) => !v)
+              }}>
               <Code2 /> {showRule ? t.form.hideRule : t.form.showRule}
             </Button>
           </div>

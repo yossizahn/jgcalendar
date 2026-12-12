@@ -22,6 +22,7 @@ import {
 import { useCalendarData, useGoogleAuth } from "@/hooks/useGoogle"
 import { type Theme, useTheme } from "@/hooks/useTheme"
 import { useI18n } from "@/i18n"
+import { track } from "@/lib/analytics"
 import { clientIdFromEnv, type GCalendar, getClientId, setClientId, type UserProfile } from "@/lib/google"
 
 /**
@@ -60,7 +61,14 @@ export default function App() {
   const real = useCalendarData(!DEMO && signedIn, auth.handleError)
   const data = DEMO ? { ...real, calendars: DEMO_CALENDARS, events: real.events ?? DEMO_EVENTS } : real
 
-  const startEdit = (e: AppEvent) => setEditing(e)
+  const startEdit = (e: AppEvent) => {
+    track("start-edit")
+    setEditing(e)
+  }
+  const openAbout = (from: string) => {
+    track("open-about", { from })
+    setAboutOpen(true)
+  }
   const profile: UserProfile = DEMO
     ? { name: "Demo User", email: "you@example.com" }
     : { ...auth.profile, email: auth.profile?.email ?? data.calendars?.find((c) => c.primary)?.id }
@@ -77,7 +85,7 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1">
-            <AboutButton onClick={() => setAboutOpen(true)} />
+            <AboutButton onClick={() => openAbout("header")} />
             <LanguageToggle />
             <ThemeMenu />
             {signedIn && (
@@ -97,12 +105,13 @@ export default function App() {
                     </DropdownMenuLabel>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => auth.signIn({ selectAccount: true })}>
+                  <DropdownMenuItem onClick={() => auth.signIn({ selectAccount: true, source: "switch-account" })}>
                     <UserRound /> {t.header.switchAccount}
                   </DropdownMenuItem>
                   {!clientIdFromEnv && (
                     <DropdownMenuItem
                       onClick={() => {
+                        track("change-client-id")
                         auth.signOut()
                         setClientId(null)
                         setClientIdState(null)
@@ -125,24 +134,25 @@ export default function App() {
         {!clientId && !DEMO && !DEMO_LANDING ? (
           <SetupClientId
             onSave={(id) => {
+              track("set-client-id")
               setClientId(id)
               setClientIdState(id)
             }}
           />
         ) : !signedIn || DEMO_LANDING ? (
           <Landing
-            onConnect={() => auth.signIn()}
-            onUseAnother={() => auth.signIn({ selectAccount: true })}
+            onConnect={() => auth.signIn({ source: auth.account ? "continue-as" : "connect" })}
+            onUseAnother={() => auth.signIn({ selectAccount: true, source: "use-another" })}
             connecting={auth.status === "signing-in"}
             account={auth.account}
-            onAbout={() => setAboutOpen(true)}
+            onAbout={() => openAbout("landing")}
           />
         ) : (
           <div className="space-y-6">
             {auth.sessionExpired && !DEMO && (
               <div data-slot="session-banner" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-seal/40 bg-seal/[0.06] px-4 py-2.5" role="status">
                 <p className="text-sm">{t.session.expired}</p>
-                <Button size="sm" onClick={() => auth.signIn()}>
+                <Button size="sm" onClick={() => auth.signIn({ source: "session-expired" })}>
                   {auth.account && <Avatar profile={auth.account} className="size-5 bg-seal ring-1 ring-primary-foreground/40" />}
                   {auth.account ? t.session.continueAs(auth.account.name ?? auth.account.email ?? "") : t.session.reconnect}
                 </Button>
@@ -184,7 +194,7 @@ export default function App() {
           RRULE:…;RSCALE=HEBREW
         </code>{" "}
         (RFC 7529) ·{" "}
-        <button type="button" onClick={() => setAboutOpen(true)} className="underline underline-offset-2 hover:text-foreground">
+        <button type="button" onClick={() => openAbout("footer")} className="underline underline-offset-2 hover:text-foreground">
           {t.header.about}
         </button>{" "}
         · {t.footer.datesBy}{" "}
@@ -234,7 +244,11 @@ function AboutButton({ onClick }: { onClick: () => void }) {
 function LanguageToggle() {
   const { t, lang, setLang } = useI18n()
   return (
-    <Button variant="ghost" className="h-9 gap-1.5 px-2.5" onClick={() => setLang(lang === "he" ? "en" : "he")} aria-label={t.header.otherLanguageAria}>
+    <Button variant="ghost" className="h-9 gap-1.5 px-2.5" onClick={() => {
+        const to = lang === "he" ? "en" : "he"
+        track("change-language", { to })
+        setLang(to)
+      }} aria-label={t.header.otherLanguageAria}>
       <Languages />{" "}
       <span className="max-sm:hidden" lang={lang === "he" ? "en" : "he"}>
         {t.header.otherLanguage}
@@ -255,7 +269,10 @@ function ThemeMenu() {
       <DropdownMenuContent align="end" className="w-44">
         <DropdownMenuGroup>
           <DropdownMenuLabel>{t.header.theme}</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+          <DropdownMenuRadioGroup value={theme} onValueChange={(v) => {
+              track("change-theme", { to: v as Theme })
+              setTheme(v as Theme)
+            }}>
             <DropdownMenuRadioItem value="system">
               <Monitor /> {t.header.themeSystem}
             </DropdownMenuRadioItem>

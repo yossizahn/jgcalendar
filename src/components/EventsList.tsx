@@ -23,6 +23,7 @@ import { APP_MARKER, calName, deleteEvent, type GCalendar, listInstances } from 
 import { Badge } from "@/components/ui/badge"
 import { HDate, formatHebrew } from "@/lib/hebrew"
 import { expand } from "@/lib/recurrence"
+import { track } from "@/lib/analytics"
 import { useDateFormat, useI18n } from "@/i18n"
 
 interface Props {
@@ -166,9 +167,11 @@ function EventCard({
     try {
       await deleteEvent(event.calendarId, event.id)
       onDeleted(event.id)
+      track("delete-event")
       toast.success(t.events.deleted(event.summary ?? ""))
     } catch (e) {
       setDeleting(false)
+      track("delete-event-failed")
       onError(e, t.events.deleteFailed)
     }
   }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { type Messages, useI18n } from "@/i18n"
+import { track } from "@/lib/analytics"
 import {
   AuthError,
   type GCalendar,
@@ -52,6 +53,8 @@ export function useGoogleAuth() {
 
   useEffect(() => {
     if (getClientId()) loadGis().catch(() => {})
+    // A returning visitor whose token is still valid (no sign-in needed).
+    if (loadToken()) track("session-restored")
   }, [])
 
   // Load the profile once signed in, and remember the account for next time.
@@ -100,7 +103,8 @@ export function useGoogleAuth() {
   }, [])
 
   const signIn = useCallback(
-    async (opts: { selectAccount?: boolean } = {}) => {
+    /** `source` says which button started it, for analytics. */
+    async (opts: { selectAccount?: boolean; source?: string } = {}) => {
       const wasSignedIn = status === "signed-in"
       if (!wasSignedIn) setStatus("signing-in")
       try {
@@ -110,8 +114,10 @@ export function useGoogleAuth() {
         setTokenStamp((n) => n + 1)
         if (wasSignedIn && opts.selectAccount) setProfile(await getUserProfile())
         setStatus("signed-in")
+        track("sign-in", { source: opts.source, returning: Boolean(account) })
       } catch (e) {
         if (!wasSignedIn) setStatus(loadToken() ? "signed-in" : "signed-out")
+        track("sign-in-failed", { source: opts.source, reason: e instanceof SignInError ? e.code : "other" })
         toast.error(signInMessage(e, t))
       }
     },
@@ -119,6 +125,7 @@ export function useGoogleAuth() {
   )
 
   const signOut = useCallback(() => {
+    track("sign-out")
     gSignOut()
     setSessionExpired(false)
     setProfile(null)
@@ -150,6 +157,7 @@ export function useCalendarData(enabled: boolean, onError: (e: unknown, msg?: st
   const [calendars, setCalendars] = useState<GCalendar[] | null>(null)
   const [events, setEvents] = useState<AppEvent[] | null>(null)
   const { loadCalendars, loadEvents } = t.errors
+  const reportedLoad = useRef(false)
 
   const refreshEvents = useCallback(
     async (cals: GCalendar[]) => {
@@ -165,7 +173,13 @@ export function useCalendarData(enabled: boolean, onError: (e: unknown, msg?: st
               }),
           ),
         )
-        setEvents(lists.flat())
+        const all = lists.flat()
+        // Once per page load: how many calendars and Hebrew-date events people have.
+        if (!reportedLoad.current) {
+          reportedLoad.current = true
+          track("events-loaded", { events: all.length, calendars: cals.length })
+        }
+        setEvents(all)
       } catch (e) {
         onError(e, loadEvents)
       }
@@ -213,6 +227,7 @@ export function useCalendarData(enabled: boolean, onError: (e: unknown, msg?: st
         const known = new Set((events ?? []).map((e) => e.id))
         const fresh = lists.flat().filter((e) => !known.has(e.id))
         if (fresh.length) setEvents((prev) => [...(prev ?? []), ...fresh])
+        track("scan-events", { found: fresh.length })
         return fresh.length
       } catch (e) {
         onError(e, loadEvents)
